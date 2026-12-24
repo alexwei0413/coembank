@@ -34,6 +34,6 @@ node_modules/
 ```
 
 ## 6. SHA-256
-（貼 SHA256SUMS.txt）
+（貼 SHA256SUMS.txt；另附 unscanned_files.txt 的人工確認結果）
 
 ## 7. 結論與阻塞項

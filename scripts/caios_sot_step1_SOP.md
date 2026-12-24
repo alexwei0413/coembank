@@ -1,34 +1,27 @@
-# CAIOS-SOT-MIGRATION-001 步驟1 執行 SOP（NAS 上，唯讀盤點）
+# CAIOS-SOT-MIGRATION-001 步驟1 執行 SOP（唯讀盤點）
 
-目的：搬遷前先釐清「運行版在哪、哪裡寫死機密、與 caios-scripts 快照差在哪」，結果交 Codex 驗證後送總監核定。
-原則：除報告輸出目錄外一律唯讀；機密內容絕不輸出，只記路徑、行號、類型。
+R3 更新：運行版不在單一主機。先在 Windows 確認位置，總監核定範圍後才掃描。
+原則：來源目錄一律唯讀；只寫輸出目錄；機密只記路徑、行號、類型。
 
-## 停止條件（遇到即停，回報總監，不自行判斷）
-- 找不到運行版，或有多個容器／多份副本無法確認哪份是實際運行版（版本衝突）
-- 任何步驟需要寫入運行目錄或快照目錄
+## A. 確認 Windows 運行位置（PowerShell，只列名稱與時間）
+```powershell
+Get-ScheduledTask | ForEach-Object { $t=$_; $a=($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' '
+  if ($a -match 'AI_Workspace|bridge|caios|dsb') { $i=$t | Get-ScheduledTaskInfo
+    [pscustomobject]@{ Name=$t.TaskName; State=$t.State; LastRun=$i.LastRunTime; Result=$i.LastTaskResult
+      Files=([regex]::Matches($a,'[A-Za-z]:\\[^"]+?\.(vbs|ps1|py|bat|cmd|sh|exe)') | ForEach-Object Value) -join '; ' } } } | Format-List
+foreach ($d in 'D:\AI_Workspace\automation\claude_codex_bridge','D:\AI_Workspace\automation\dsb') { "== $d : $(Test-Path $d)"
+  if (Test-Path $d) { Get-ChildItem $d -File | Sort-Object LastWriteTime -Desc | Select-Object -First 40 LastWriteTime,Length,Name | Format-Table -Auto } }
+```
 
-## 步驟
-1. 取得工具（只拿腳本，不動 CAIOS）
-   ```bash
-   mkdir -p /volume1/_scratch/caios-scan && cd /volume1/_scratch/caios-scan
-   git clone -b claude/caios-sot-migration-step1-xri50n https://github.com/alexwei0413/coembank.git
-   ```
-2. 確認運行版路徑（以容器掛載來源為準）
-   ```bash
-   docker ps --format '{{.Names}}'
-   docker inspect <容器名> --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'
-   ```
-3. 取得 `caios-scripts` 快照到唯讀位置（clone 後 `chmod -R a-w`）
-4. 執行掃描
-   ```bash
-   bash coembank/scripts/caios_sot_scan.sh <運行目錄> <快照目錄> /volume1/_scratch/caios-scan/out
-   ```
-   產出：live_manifest.txt、snapshot_manifest.txt、secret_findings.txt（路徑／行號／類型）、diff_files.txt、SHA256SUMS.txt
-5. 在 `caios-scan` 目錄開 Claude Code，指示：
-   > 讀 out/ 的結果，依 coembank/scripts/caios_sot_report_template.md 寫報告，寫入 AI_Tasks/02_review/AI_BRIDGE/from_claude，附 SHA-256。除此之外一律唯讀，不得輸出機密內容。
-6. 通知 Codex 獨立驗證 → 送總監核定。
+## B. 掃描（範圍經總監核定後，WSL／NAS／Git Bash 執行）
+橋接的兩個目錄與快照的子目錄名稱不同，要分兩次跑：
+```bash
+bash caios_sot_scan.sh /mnt/d/AI_Workspace/automation/claude_codex_bridge <快照>/live_snapshot/claude ~/caios-scan/claude
+bash caios_sot_scan.sh /mnt/d/AI_Workspace/automation/dsb                 <快照>/live_snapshot/dsb    ~/caios-scan/dsb
+```
+- 快照的路徑、主機都換成假值，含這些值的檔案必然是 DIFFERENT，不代表邏輯不同。
+- `unscanned_files.txt` 列出的檔案（二進位、UTF-16）需人工確認。
 
-## 注意
-- `ACCOUNT_USER`、`INTERNAL_IP` 規則較寬，結果含誤報，人工複核路徑與行號即可。
-- 容器內路徑與 NAS 實際路徑可能不同，以 `docker inspect` 的 Source 為準。
-- 第 4 項（.env 變數、.gitignore 草案）依掃描結果推導，不憑空列。
+## 停止條件
+- 排程指向的目錄與預期不同，或同一元件有多份。
+- 任何步驟需要寫入來源目錄。
