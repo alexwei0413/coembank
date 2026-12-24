@@ -7,7 +7,7 @@ set -euo pipefail
 export LC_ALL=C
 abs() { (cd "$1" && pwd -P); }
 [ $# -eq 3 ] || { echo "用法: $0 <運行目錄> <快照目錄> <輸出目錄>" >&2; exit 2; }
-[ -d "$1" ] && [ -d "$2" ] || { echo "運行目錄或快照目錄不存在，停止" >&2; exit 2; }
+if [ ! -d "$1" ] || [ ! -d "$2" ]; then echo "運行目錄或快照目錄不存在，停止" >&2; exit 2; fi
 LIVE=$(abs "$1"); SNAP=$(abs "$2")
 # 建立輸出目錄「之前」先確認它不在來源目錄內
 P=$3; while [ ! -d "$P" ]; do P=$(dirname "$P"); done; P=$(abs "$P")
@@ -30,27 +30,27 @@ list "$LIVE" > "$TMP/files"
 : > "$TMP/f"
 Q="[\"' ]*"
 scan() { # 類型 grep選項 樣式
-  (cd "$LIVE" && xargs -0 -r grep -HnZI "$2" -e "$3" -- < "$TMP/files" || true) \
+  (cd "$LIVE"; xargs -0 -r grep -HnZI "$2" -e "$3" -- < "$TMP/files" || true) \
     | sed -E 's/\x00([0-9]+):.*$/\t\1/' | awk -F'\t' -v t="$1" 'NF==2 && $2 ~ /^[0-9]+$/ {print $1"\t"$2"\t"t}' >> "$TMP/f"
 }
-scan TOKEN_OR_API_KEY -Ei "(api[_-]?key|token|secret|credential)[a-z0-9_]*$Q[:=]+$Q[a-z0-9_./+=-]{12,}"
+scan TOKEN_OR_API_KEY -Ei "(api[_-]?key|token|secret|credential)[a-z0-9_]*${Q}[:=]+${Q}[a-z0-9_./+=-]{12,}"
 scan TOKEN_OR_API_KEY -Ei "(bearer|basic)[ ]+[a-z0-9_./+=-]{12,}"
 scan TOKEN_OR_API_KEY -Ei "[-]{1,2}(api-?key|token|secret)[ =]+[\"']?[a-z0-9_./+=-]{12,}"
-scan PASSWORD         -Ei "(passwd|password|pwd|passphrase)[a-z0-9_]*$Q[:=]+$Q[^ \"']{4,}"
+scan PASSWORD         -Ei "(passwd|password|pwd|passphrase)[a-z0-9_]*${Q}[:=]+${Q}[^ \"']{4,}"
 scan PASSWORD         -Ei "://[^/ :@]+:[^/ @]+@"
-scan COOKIE           -Ei "(cookie|session[_-]?id)$Q[:=]+$Q[^ \"']{8,}"
+scan COOKIE           -Ei "(cookie|session[_-]?id)${Q}[:=]+${Q}[^ \"']{8,}"
 scan PRIVATE_KEY      -E  "-----BEGIN [A-Z ]*PRIVATE KEY"
 scan KNOWN_KEY_FORMAT -E  "(AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[abeprs]-[0-9A-Za-z-]{10,}|xapp-[0-9A-Za-z-]{10,}|gh[opsu]_[0-9A-Za-z]{30,}|github_pat_[0-9A-Za-z_]{20,}|sk-[0-9A-Za-z_-]{20,}|hf_[0-9A-Za-z]{20,}|[0-9]{8,10}:[0-9A-Za-z_-]{35})"
 scan WEBHOOK_URL      -Ei "(hooks\.slack\.com/(services|workflows)/|discord(app)?\.com/api/webhooks/|webhook\.office\.com/)"
 scan INTERNAL_IP      -E  "(^|[^0-9.])(10\.[0-9]{1,3}|192\.168|172\.(1[6-9]|2[0-9]|3[01])|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))\.[0-9]{1,3}\.[0-9]{1,3}"
-scan ACCOUNT          -Ei "(user(name)?|account|login)$Q[:=]+$Q[a-z0-9_.@-]{3,}"
+scan ACCOUNT          -Ei "(user(name)?|account|login)${Q}[:=]+${Q}[a-z0-9_.@-]{3,}"
 scan ACCOUNT          -Ei "([a-z]:[\\\\/]+users[\\\\/]+[a-z0-9_.-]+|[a-z0-9_.-]+@[a-z0-9-]+(\.[a-z0-9-]+)+)"
 tr '\0' '\n' < "$TMP/files" | grep -Ei '(/\.env[^/]*|\.pem|\.key|\.p12|\.pfx|/id_(rsa|ed25519|ecdsa)[^/]*|cookie[^/]*|credentials?[^/]*|secrets?[^/]*)$' \
   | awk '{print $0"\t-\tSENSITIVE_FILENAME"}' >> "$TMP/f" || true
 sort -u "$TMP/f" > "$OUT/secret_findings.txt"
 
 # grep 視為二進位而略過的非空檔（含 UTF-16 的 PowerShell 檔）
-(cd "$LIVE" && xargs -0 -r grep -LI -e '' -- < "$TMP/files" || true) \
+(cd "$LIVE"; xargs -0 -r grep -LI -e '' -- < "$TMP/files" || true) \
   | while IFS= read -r f; do [ ! -s "$LIVE/$f" ] || printf '%s\n' "$f"; done | sort > "$OUT/unscanned_files.txt"
 
 # 3) 差異（相同相對路徑比雜湊）
